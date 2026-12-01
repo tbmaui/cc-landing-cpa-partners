@@ -6,6 +6,7 @@ on:
     paths:
       - "html/**"
       - ".github/workflows/preview.yml"
+      - "tools/prepare-preview.py"
   workflow_dispatch:
 
 permissions:
@@ -30,8 +31,7 @@ jobs:
         uses: actions/configure-pages@v5
       - name: Prepare visual preview
         run: |
-          cp -R html _site
-          sed -i 's@</head>@<meta name="robots" content="noindex, nofollow">\n</head>@' _site/index.html
+          python tools/prepare-preview.py --base-path "/${{ github.event.repository.name }}" --dest _site
       - name: Name this attempt's artifact
         id: artifact
         run: echo "name=github-pages-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"

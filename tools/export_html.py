@@ -14,6 +14,37 @@ import subprocess
 from pathlib import Path
 
 import tinycss2
+from tinycss2.ast import StringToken
+
+
+ASSET_BASE = "/page-imports"
+
+
+def namespace_fonts(css, aliases):
+    """Give each export private font-family names, including CSS variable values.
+
+    @font-face registrations apply to the entire document even when all selectors
+    are scoped. Rewriting the family tokens prevents replacement of host fonts.
+    The font files themselves remain the approved, unmodified brand fonts.
+    """
+    families = {name.casefold(): alias for name, alias in aliases.items()}
+
+    def rewrite(tokens):
+        for index, token in enumerate(tokens):
+            if token.type in {"ident", "string"} and token.value.casefold() in families:
+                value = families[token.value.casefold()]
+                tokens[index] = StringToken(token.source_line, token.source_column, value, json.dumps(value))
+            else:
+                if getattr(token, "content", None) is not None:
+                    rewrite(token.content)
+                if getattr(token, "arguments", None) is not None:
+                    rewrite(token.arguments)
+
+    rules = tinycss2.parse_stylesheet(css, skip_whitespace=False)
+    for rule in rules:
+        if getattr(rule, "content", None) is not None:
+            rewrite(rule.content)
+    return tinycss2.serialize(rules)
 
 
 def scope_css(css, scope, root_class=None):
@@ -75,36 +106,40 @@ def export_page(repo, php):
         raise ValueError("An unresolved PHP tag remains in the export.")
 
     dest = repo / "html"
-    # Rebuild only this export's assets, removing stale fonts and generic names.
-    assets = (dest / "assets").resolve()
-    if assets.parent != dest.resolve() or dest.resolve().parent != repo.resolve():
-        raise ValueError("Export assets must remain inside this page repository.")
-    if assets.exists():
-        shutil.rmtree(assets)
-    (dest / "assets/css").mkdir(parents=True, exist_ok=True)
-    (dest / "assets/js").mkdir(parents=True, exist_ok=True)
+    # Both directories are generated delivery assets. Check resolved paths before
+    # removing the obsolete assets/ folder or rebuilding the new page-imports/.
+    for directory in ("assets", "page-imports"):
+        assets = (dest / directory).resolve()
+        if assets.parent != dest.resolve() or dest.resolve().parent != repo.resolve():
+            raise ValueError("Export assets must remain inside this page repository.")
+        if assets.exists():
+            shutil.rmtree(assets)
+    assets = dest / "page-imports"
+    (assets / "css").mkdir(parents=True, exist_ok=True)
+    (assets / "js").mkdir(parents=True, exist_ok=True)
     for directory in ("fonts", "images"):
         source = repo / "wordpress/assets" / directory
         if source.exists():
-            shutil.copytree(source, dest / "assets" / directory, dirs_exist_ok=True)
+            shutil.copytree(source, assets / directory, dirs_exist_ok=True)
 
     slug = metadata["repository"].split("/")[-1]
     asset_name = slug.removeprefix("cc-landing-").removeprefix("cc-page-")
     if asset_name == "about":
         asset_name = "about-us"
+    font_aliases = {name: f"CC HTML {asset_name} {name}" for name in ("Montserrat", "Old Standard TT")}
     asset_paths = {}
     for directory in ("fonts", "images"):
-        for asset in sorted((dest / "assets" / directory).rglob("*")):
+        for asset in sorted((assets / directory).rglob("*")):
             if asset.is_file():
-                old = asset.relative_to(dest / "assets").as_posix()
+                old = asset.relative_to(assets).as_posix()
                 renamed = asset.with_name(asset_name + "-" + asset.name)
                 asset.rename(renamed)
-                asset_paths[old] = renamed.relative_to(dest / "assets").as_posix()
+                asset_paths[old] = renamed.relative_to(assets).as_posix()
 
     def rewrite_assets(value):
         for old, new in asset_paths.items():
-            value = value.replace("assets/" + old, "assets/" + new)
-            value = value.replace("../" + old, "../" + new)
+            value = value.replace("assets/" + old, ASSET_BASE + "/" + new)
+            value = value.replace("../" + old, ASSET_BASE + "/" + new)
         return value
 
     page_id = "cc-html-" + slug
@@ -113,31 +148,37 @@ def export_page(repo, php):
     body = rewrite_assets(body)
     css = "\n".join(re.findall(r"<style[^>]*>(.*?)</style>", rendered, re.S))
     css += "\n" + (repo / "wordpress/assets/css/theme.css").read_text(encoding="utf-8")
-    # Native previews use font URLs relative to build/; deployment CSS lives at assets/css/.
+    # The shared sheet also contains a homepage-only photograph. These interior
+    # pages do not use its selector or bundle that image; exclude the unused rule
+    # instead of exporting a missing background URL or duplicating a 2 MB photo.
+    if "cc-hero--casi" not in body:
+        css = re.sub(r"\.cc-hero--casi\s+\.cc-hero__media\s*\{[^}]*\}", "", css)
+    # Resolve fonts and images from the site root, regardless of page/CSS URL.
     css = css.replace("../wordpress/assets/", "../")
     css = rewrite_assets(css)
     css = scope_css(css, scope, ".wp-site-blocks")
     css += f"\n{scope} {{ display:block; margin:0; }}\n{scope} [hidden] {{ display:none !important; }}\n"
     cpa = repo / "wordpress/assets/css/cpa-partners.css"
     if cpa.exists():
-        css += scope_css(cpa.read_text(encoding="utf-8"), scope)
+        css += scope_css(rewrite_assets(cpa.read_text(encoding="utf-8")), scope)
+    css = namespace_fonts(css, font_aliases)
     # The reset must be emitted before component rules so their spacing wins.
     # The preview renderer emits the flow reset last; preserve its original specificity
     # by moving it before the component stylesheet in this scoped bundle.
     reset = f"{scope} :where(.is-layout-flow) > * {{ margin-block-start:0; margin-block-end:0; }}\n"
     css = reset + css
-    (dest / f"assets/css/{asset_name}.css").write_text(css, encoding="utf-8", newline="\n")
+    (assets / f"css/{asset_name}.css").write_text(css, encoding="utf-8", newline="\n")
 
     js = (repo / "wordpress/assets/js/enhance.js").read_text(encoding="utf-8")
     js = js.replace("'use strict';", "'use strict';\n\tvar ccPageRoot = document.getElementById(" + json.dumps(page_id) + ");\n\tif (!ccPageRoot || ccPageRoot.dataset.ccHtmlReady) return;\n\tccPageRoot.dataset.ccHtmlReady = 'true';", 1)
     js = js.replace("document.querySelectorAll(", "ccPageRoot.querySelectorAll(").replace("document.querySelector(", "ccPageRoot.querySelector(")
     js = js.replace("\t\tinitVoiceAgentDock();", "\t\t// The optional hosted voice widget is configured separately by the site admin.")
-    (dest / f"assets/js/{asset_name}.js").write_text(js, encoding="utf-8", newline="\n")
-    scripts = f'<script src="assets/js/{asset_name}.js" defer></script>'
+    (assets / f"js/{asset_name}.js").write_text(js, encoding="utf-8", newline="\n")
+    scripts = f'<script src="{ASSET_BASE}/js/{asset_name}.js" defer></script>'
     cpa_js = repo / "wordpress/assets/js/cpa-partners.js"
     if cpa_js.exists():
-        shutil.copy2(cpa_js, dest / f"assets/js/{asset_name}-calculator.js")
-        scripts += f'\n<script src="assets/js/{asset_name}-calculator.js" defer></script>'
+        shutil.copy2(cpa_js, assets / f"js/{asset_name}-calculator.js")
+        scripts += f'\n<script src="{ASSET_BASE}/js/{asset_name}-calculator.js" defer></script>'
 
     content = f'<main id="{page_id}" class="cc-static-page wp-site-blocks">\n{body.strip()}\n</main>\n'
     (dest / "content.html").write_text(content, encoding="utf-8", newline="\n")
@@ -145,31 +186,31 @@ def export_page(repo, php):
     description = metadata.get("html_description", "Complete Controller — " + metadata["page"] + ".")
     document = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'
     document += "<title>" + html.escape(title) + '</title>\n<meta name="description" content="' + html.escape(description, quote=True) + '">\n'
-    document += f'<link rel="stylesheet" href="assets/css/{asset_name}.css">\n<style>body{{margin:0}}</style>\n</head>\n<body>\n' + content + scripts + '\n</body>\n</html>\n'
+    document += f'<link rel="stylesheet" href="{ASSET_BASE}/css/{asset_name}.css">\n<style>body{{margin:0}}</style>\n</head>\n<body>\n' + content + scripts + '\n</body>\n</html>\n'
     (dest / "index.html").write_text(document, encoding="utf-8", newline="\n")
 
-    script_instructions = scripts.replace('src="assets/', 'src="/YOUR-PAGE/assets/')
+    script_instructions = scripts
     instructions = f"""# {metadata['page']} — plain HTML option
 
 This folder is a deployment deliverable. It contains no WordPress/PHP/React dependency, Gutenberg comments or build step. Fonts and images are local.
 
 ## Option A: standalone document
 
-Upload this entire folder, keeping its relative paths, and serve `index.html`. This is the complete page-content document. Your web admin can add the site's header, footer and navigation around it; they are not duplicated in this export. The optional CAS-i voice widget is not automatically embedded.
+Upload `page-imports/` to the site root so its files are served at `{ASSET_BASE}/...`. Serve `index.html` at the intended page URL, including a nested URL if needed. This is the complete page-content document. The site's header, footer and navigation can surround it; they are not duplicated. The optional CAS-i voice widget is not automatically embedded. Opening index.html directly as a file will not resolve the site-root asset URLs.
 
 ## Option B: content inside the existing site
 
-1. Upload `assets/` to the chosen page folder. All asset filenames start with `{asset_name}` so the five page packages can share one assets directory without overwriting one another. Keep the css, fonts, images and js subfolders.
-2. Load `assets/css/{asset_name}.css` in the document head.
+1. Upload `page-imports/` to the site root, outside the WordPress folders. Merge its css, fonts, images and js subfolders with the other page packages; every filename starts with `{asset_name}` to prevent overwrites.
+2. Remove this page's previous imported stylesheet/script references, then load `{ASSET_BASE}/css/{asset_name}.css` in the document head. Older page stylesheets still register shared font names and must not remain loaded beside the corrected export.
 3. Place the contents of `content.html` in the site's content area. It contains its own main landmark; if your template already supplies `<main>`, change this outer tag to `<div>` while preserving its ID and classes.
-4. Update the fragment's `assets/...` image paths if the asset folder is hosted at a different URL.
+4. Keep the generated site-root URLs. Images, CSS, JavaScript and CSS font/image URLs all use `{ASSET_BASE}/...`; they work from nested page URLs without hand-editing links.
 5. Load the scripts once, after the fragment or with `defer`:
 
 ```html
 {script_instructions}
 ```
 
-The CSS is scoped to `{scope}` to protect the surrounding site. The JavaScript also scopes its page-content queries. Use one copy of this page per document. Keep the wrapper ID/classes, field names and calculator/dialog IDs intact. A restrictive CMS may strip scripts, styles or forms from pasted content; enqueue those files through the site's supported admin/developer mechanism instead of pasting a full HTML document into an editor.
+The CSS is scoped to `{scope}`. The actual brand font files remain Montserrat and Old Standard TT, but this page registers them under its own private family names so it cannot replace the header/footer fonts. The JavaScript also scopes page-content queries. Use one copy of this page per document. Keep the wrapper ID/classes, field names and calculator/dialog IDs intact. Enqueue scripts/styles through the CMS's supported mechanism if its editor strips them. Clear the page/CDN cache after replacing the old export.
 
 ## Forms and launch configuration
 
@@ -182,6 +223,8 @@ Review the intended page URL, navigation links, SEO/canonical settings, form fie
 Maintain the reviewed WordPress pattern/shared assets in the repository, then rebuild this HTML with `python tools/export_html.py` after installing `tools/requirements-export.txt`. PHP 8+ is needed only to rebuild, not to host the exported HTML.
 """
     (dest / "README.md").write_text(instructions, encoding="utf-8", newline="\n")
+    metadata.setdefault("html_version", {}).update({"assets": "html/page-imports", "asset_base": ASSET_BASE, "font_aliases": font_aliases})
+    (repo / "page.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"Exported {metadata['page']}: {dest}")
 
 

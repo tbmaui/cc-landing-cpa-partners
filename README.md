@@ -12,8 +12,8 @@ This page is available in **WordPress and plain HTML**, based on the reviewed cc
 
 | Option | Files | Use |
 |---|---|---|
-| Plain HTML | `html/index.html` and `html/assets/` | Upload a complete page-content document without WordPress, PHP, React or npm. |
-| HTML fragment | `html/content.html` and `html/assets/` | Place the page under the existing site's header/footer; load its scoped CSS and JavaScript as described in `html/README.md`. |
+| Plain HTML | `html/index.html` and `html/page-imports/` | Upload a complete page-content document without WordPress, PHP, React or npm. |
+| HTML fragment | `html/content.html` and `html/page-imports/` | Place the page under the existing site's header/footer; load its scoped CSS and JavaScript as described in `html/README.md`. |
 | WordPress | Full `cc-modern-1.3.15.zip` theme attached to the release | Upload the shared theme, create a Full Width review draft and insert this page's starter. |
 | Existing theme integration | `wordpress/` | Page-specific files plus shared dependency snapshots for an existing cc-modern installation. This folder alone is not an installable theme. |
 
@@ -56,3 +56,11 @@ GitHub Pages publishes the tracked `html/` export whenever that folder changes o
 Uses only the approved Old Standard TT and Montserrat brand fonts, including a local Old Standard italic face. Every HTML asset filename is page-specific, so the five packages can share one assets directory. Use release v1.1.1 and the shared cc-modern 1.3.15 theme; existing saved page content still needs a deliberate refresh. Original source exports are retained for provenance.
 
 To repeat the font, asset collision and responsive checks, install `tools/requirements-check.txt`, run `python -m playwright install chromium`, then `python tools/check-delivery.py --repo .`. Supply several `--repo` paths to check all page packages together. Screenshots and results stay in ignored `build/delivery-check/`.
+
+## December 1 installation correction — v1.1.2
+
+The HTML delivery now uses site-root URLs under `/page-imports/`, Stephen's chosen location. Upload `html/page-imports/` to that location, outside the WordPress directories. Keep its css, fonts, images and js subfolders; page-specific filenames allow all five packages to share the folder. Pages can live at nested URLs without changing their links.
+
+The same approved Montserrat and Old Standard TT font files now register under page-specific font-family aliases. They cannot replace font registrations used by the surrounding header/footer. Replace the previous imported page stylesheet and script references with those in `html/README.md`; do not leave older page stylesheets loaded. Clear the page/CDN cache after replacing the export.
+
+Use the **v1.1.2** release. The WordPress source and the shared cc-modern 1.3.15 theme archive are unchanged by these HTML embedding corrections. GitHub Pages uses a separate preview-only path rewrite; the deployment files keep `/page-imports/...` URLs.

@@ -4,22 +4,22 @@ This folder is a deployment deliverable. It contains no WordPress/PHP/React depe
 
 ## Option A: standalone document
 
-Upload this entire folder, keeping its relative paths, and serve `index.html`. This is the complete page-content document. Your web admin can add the site's header, footer and navigation around it; they are not duplicated in this export. The optional CAS-i voice widget is not automatically embedded.
+Upload `page-imports/` to the site root so its files are served at `/page-imports/...`. Serve `index.html` at the intended page URL, including a nested URL if needed. This is the complete page-content document. The site's header, footer and navigation can surround it; they are not duplicated. The optional CAS-i voice widget is not automatically embedded. Opening index.html directly as a file will not resolve the site-root asset URLs.
 
 ## Option B: content inside the existing site
 
-1. Upload `assets/` to the chosen page folder. All asset filenames start with `cpa-partners` so the five page packages can share one assets directory without overwriting one another. Keep the css, fonts, images and js subfolders.
-2. Load `assets/css/cpa-partners.css` in the document head.
+1. Upload `page-imports/` to the site root, outside the WordPress folders. Merge its css, fonts, images and js subfolders with the other page packages; every filename starts with `cpa-partners` to prevent overwrites.
+2. Remove this page's previous imported stylesheet/script references, then load `/page-imports/css/cpa-partners.css` in the document head. Older page stylesheets still register shared font names and must not remain loaded beside the corrected export.
 3. Place the contents of `content.html` in the site's content area. It contains its own main landmark; if your template already supplies `<main>`, change this outer tag to `<div>` while preserving its ID and classes.
-4. Update the fragment's `assets/...` image paths if the asset folder is hosted at a different URL.
+4. Keep the generated site-root URLs. Images, CSS, JavaScript and CSS font/image URLs all use `/page-imports/...`; they work from nested page URLs without hand-editing links.
 5. Load the scripts once, after the fragment or with `defer`:
 
 ```html
-<script src="/YOUR-PAGE/assets/js/cpa-partners.js" defer></script>
-<script src="/YOUR-PAGE/assets/js/cpa-partners-calculator.js" defer></script>
+<script src="/page-imports/js/cpa-partners.js" defer></script>
+<script src="/page-imports/js/cpa-partners-calculator.js" defer></script>
 ```
 
-The CSS is scoped to `#cc-html-cc-landing-cpa-partners` to protect the surrounding site. The JavaScript also scopes its page-content queries. Use one copy of this page per document. Keep the wrapper ID/classes, field names and calculator/dialog IDs intact. A restrictive CMS may strip scripts, styles or forms from pasted content; enqueue those files through the site's supported admin/developer mechanism instead of pasting a full HTML document into an editor.
+The CSS is scoped to `#cc-html-cc-landing-cpa-partners`. The actual brand font files remain Montserrat and Old Standard TT, but this page registers them under its own private family names so it cannot replace the header/footer fonts. The JavaScript also scopes page-content queries. Use one copy of this page per document. Keep the wrapper ID/classes, field names and calculator/dialog IDs intact. Enqueue scripts/styles through the CMS's supported mechanism if its editor strips them. Clear the page/CDN cache after replacing the old export.
 
 ## Forms and launch configuration
 
