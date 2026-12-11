@@ -1,5 +1,7 @@
 # Complete Controller ? CPA Partners
 
+> **Archived.** This older CPA Partners page is replaced by the approved design in [cc-landing-cpa-partners-new](https://github.com/tbmaui/cc-landing-cpa-partners-new). Do not install this package.
+
 [View page in your browser](https://tbmaui.github.io/cc-landing-cpa-partners/)
 
 Open the link above to see the styled HTML page with its bundled fonts and images. No download or HTML viewer is needed.
